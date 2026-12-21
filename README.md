@@ -147,6 +147,22 @@ shows accuracy (with a 95% confidence interval) per variant and a Correct/Wrong 
 To score a finished run, or re-score it with different settings, without running anything again:
 `POST /portal/orgs/:orgId/runs/:number/score` with the same object.
 
+### Comparing variants (analysis)
+
+`GET /v1/runs/:runId/analysis?baseline=<variant name>` (and the portal's `…/runs/:number/analysis`) compares every
+variant with a baseline (default: the variant named `baseline`, else the first):
+
+- **Per variant:** success rate, accuracy with a 95% interval (resampling items when there are repeats, since repeats
+  of one item aren't independent; Wilson otherwise), consistency across repeats, all-repeats-correct, latency p50/p95,
+  mean/p50/p95 of numeric metadata (numbers or lists of numbers, e.g. `turnLatenciesMs`), and cost per correct answer.
+- **Against the baseline, paired by item:** accuracy difference (bootstrap 95% interval, paired sign-flip p-value,
+  Holm-adjusted across variants), average cost and latency p50 differences, and the items that got worse or better.
+  A difference is reported as `better`/`worse` only when its interval excludes zero.
+- **By category:** accuracy per value of an item metadata field (`groupBy`, default `category`).
+- `minDetectable` estimates the smallest accuracy difference the run could detect (80% power), to size datasets.
+
+The matrix endpoint takes `changes=disagree|regressions|fixes` (with `baselineId`, `variantId`) to list only those items.
+
 ### How a client app handles variants
 
 A client's app doesn't need to know about Reval or about which variants exist. Each task arrives with its
@@ -242,7 +258,9 @@ slug, matching the links the API hands out (`/{org}/runs/{number}`, Stripe's `/{
 - `/{org}/runs` – pipeline-style list: outcome, config, tags, trigger, live progress; filter by project/status
 - `/{org}/runs/{number}` – progress, latency p50/p95, accuracy for scored runs, config, attempts (filter by status, expand for input/expected/output/metadata, Correct/Wrong badges), cancel.
   Multi-variant runs add a per-variant summary (accuracy, success, latency, summed numeric metadata such as cost), a config
-  diff, and a Compare view with items as rows and variants as columns
+  diff, a comparison with a chosen baseline (differences with 95% intervals and verdicts, cost per correct answer,
+  items that got worse or better), accuracy by item category, and a Compare view with items as rows and variants as
+  columns, filterable to items whose results differ
 - `/{org}/projects` → `/{org}/projects/{project}` (datasets, saved variants) → `/{org}/projects/{project}/datasets/{dataset}`
   (upload JSONL, browse versions, edit items: changes are kept as a draft and saved as a new version)
 - `/{org}/settings` – general, members, API keys (secret shown once), billing

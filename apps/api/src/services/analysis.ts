@@ -388,9 +388,10 @@ export function analyzeRun(rows: AnalysisRow[], variants: AnalysisVariant[], opt
           diff, ci95: ci, ratio: bMean ? mean(accPairs.map((p) => p.vAcc)) / bMean : null,
           verdict: verdictFor(ci, true), items: accPairs.length,
           pValue: signFlipPValue(diffs, seed + 2000 + vi), pAdjusted: null,
-          // Normal approximation, 80% power at two-sided 5%. With no observed spread, fall back to the
-          // spread of a coin flip per item, so the note never claims a run can detect everything.
-          minDetectable: sd === null ? null : (1.96 + 0.8416) * Math.max(sd, 0.5) / Math.sqrt(diffs.length),
+          // Normal approximation, 80% power at two-sided 5%, from the observed spread of item differences.
+          // With no spread at all (identical results), assume a coin flip per item rather than claim
+          // the run could detect any difference.
+          minDetectable: sd === null ? null : (1.96 + 0.8416) * (sd > 0 ? sd : 0.5) / Math.sqrt(diffs.length),
         };
       }
 

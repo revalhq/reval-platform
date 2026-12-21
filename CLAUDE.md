@@ -28,6 +28,9 @@ solver, and send outputs back. The backend stores everything and the portal show
   per attempt and evaluator, and reports accuracy (with a 95% Wilson interval) per variant. Errored and
   abandoned attempts count as wrong. Raw outputs are always stored, so the portal endpoint re-scores a run
   without re-executing. LLM-judge metrics (friendliness, factuality) are still future work.
+- **Variant analysis is paired by item** (`src/services/analysis.ts`, `GET …/analysis`): repeats are averaged per item,
+  intervals come from a seeded bootstrap over items, and verdicts are "better/worse" only when the 95% interval of
+  the difference excludes zero. Don't compare attempts as if they were independent samples.
 - **Rerun is out of scope for now.** (Later: a "runner mode" CLI that polls for queued runs.)
 - **Cheating safeguards are out of scope** (clients evaluate their own product). No offline/air-gapped support.
 - **Billing via Stripe** (Checkout + webhooks + customer portal). `BILLING_MODE=dev` bypasses Stripe locally; refused in production.
@@ -46,6 +49,7 @@ solver, and send outputs back. The backend stores everything and the portal show
   - `src/routes/webhooks.ts` – Stripe
   - `src/services/runs.ts` – run lifecycle: create, lease, submit results, finalize, cancel
   - `src/services/scoring.ts` – exact-match scoring of attempts, accuracy per variant
+  - `src/services/analysis.ts` – variant comparison with a baseline (pure functions + one loader)
   - `src/db/schema.ts` – schema; `drizzle/` – generated migrations
   - `openapi.json` – exported contract for client packages (`npm run openapi`)
 - `apps/portal` – Next.js 16 admin portal (App Router, client components + SWR, Tailwind v4)

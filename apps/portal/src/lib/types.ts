@@ -152,3 +152,67 @@ export interface ProjectVariant {
   createdAt: string;
   updatedAt: string;
 }
+
+// ------------------------------------------------------------------ variant analysis (GET …/runs/:n/analysis)
+
+export type Verdict = "better" | "worse" | "no_clear_difference" | "not_enough_data";
+
+export interface Comparison {
+  /** Variant minus baseline */
+  diff: number;
+  ci95: [number, number] | null;
+  ratio: number | null;
+  verdict: Verdict;
+  items: number;
+}
+
+export interface NumericSummary { count: number; sum: number; mean: number; p50: number; p95: number }
+
+export interface ItemChange {
+  itemId: string;
+  externalId: string | null;
+  position: number;
+  category: string | null;
+  baseline: { passed: number; scored: number };
+  variant: { passed: number; scored: number };
+}
+
+export interface RunAnalysis {
+  baselineVariantId: string | null;
+  groupBy: string;
+  items: number;
+  maxRepeats: number;
+  scored: boolean;
+  resamples: number;
+  variants: {
+    variantId: string;
+    name: string;
+    attempts: number;
+    finished: number;
+    succeeded: number;
+    successRate: number | null;
+    accuracy: { value: number; passed: number; scored: number; ci95: [number, number] | null; ciMethod: "item_bootstrap" | "wilson" } | null;
+    consistency: number | null;
+    allRepeatsCorrect: number | null;
+    latency: { p50: number; p95: number; count: number } | null;
+    metadata: Record<string, NumericSummary>;
+    costPerCorrect: number | null;
+  }[];
+  comparisons: {
+    variantId: string;
+    name: string;
+    accuracy: (Comparison & { pValue: number | null; pAdjusted: number | null; minDetectable: number | null }) | null;
+    costUsd: Comparison | null;
+    costPerCorrect: { value: number | null; baseline: number | null; ratio: number | null } | null;
+    latencyP50: Comparison | null;
+    regressions: ItemChange[];
+    fixes: ItemChange[];
+  }[];
+  categories: {
+    value: string | null;
+    items: number;
+    variants: Record<string, { passed: number; scored: number; accuracy: number | null }>;
+  }[];
+}
+
+export type MatrixChanges = "disagree" | "regressions" | "fixes";

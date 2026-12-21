@@ -8,6 +8,7 @@ import {
   accuracyLabel, AttemptStatusBadge, combineScores, ConfigChips, isActive, ProgressBar, ProgressLegend, RunStatusBadge,
   ScoreBadge, scoringLabel, Tags, triggerLabel,
 } from "@/components/run-ui";
+import { BaselineComparison, CategoryTable } from "@/components/run-analysis";
 import {
   Alert, Badge, Button, Card, cx, EmptyState, JsonView, Loading, PageHeader, Pager, Select, Table, Td, Th, useNow,
 } from "@/components/ui";
@@ -15,7 +16,9 @@ import { api, ApiError, errorMessage, withQuery } from "@/lib/api";
 import { between, dateTime, duration, num, preview, scalar, timeAgo } from "@/lib/format";
 import { useOrg } from "@/lib/hooks";
 import { formatMeta, metaLabel, orderMetaKeys, USAGE_KEYS, usageLine } from "@/lib/usage";
-import type { Attempt, AttemptStatus, MatrixRow, RunDetail, RunVariant, VariantStats } from "@/lib/types";
+import type {
+  Attempt, AttemptStatus, MatrixChanges, MatrixRow, RunAnalysis, RunDetail, RunVariant, VariantStats,
+} from "@/lib/types";
 
 const PAGE = 50;
 const MATRIX_PAGE = 25;
@@ -32,6 +35,8 @@ export default function RunPage() {
   const [variantFilter, setVariantFilter] = useState<string | undefined>();
   const [offset, setOffset] = useState(0);
   const [matrixOffset, setMatrixOffset] = useState(0);
+  const [baselineId, setBaselineId] = useState<string | undefined>();
+  const [changes, setChanges] = useState<{ kind: MatrixChanges; variantId?: string } | undefined>();
   const [cancelling, setCancelling] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -50,7 +55,16 @@ export default function RunPage() {
       refreshInterval: active ? 3_000 : 0, keepPreviousData: true,
     });
 
-  const matrixKey = data && showMatrix ? withQuery(`${runKey}/matrix`, { offset: matrixOffset, limit: MATRIX_PAGE }) : null;
+  // Comparison with a baseline variant (paired by item, with intervals); multi-variant runs only.
+  const analysisKey = data && multi ? withQuery(`${runKey}/analysis`, { baselineId }) : null;
+  const { data: analysis, error: analysisError } = useSWR<RunAnalysis>(analysisKey, {
+    refreshInterval: active ? 5_000 : 0, keepPreviousData: true,
+  });
+
+  const matrixKey = data && showMatrix ? withQuery(`${runKey}/matrix`, {
+    offset: matrixOffset, limit: MATRIX_PAGE,
+    changes: changes?.kind, variantId: changes?.variantId, baselineId: changes ? analysis?.baselineVariantId ?? baselineId : undefined,
+  }) : null;
   const { data: matrix, error: matrixError, isLoading: matrixLoading, mutate: mutateMatrix } =
     useSWR<{ variants: RunVariant[]; rows: MatrixRow[]; total: number }>(matrixKey, {
       refreshInterval: active ? 3_000 : 0, keepPreviousData: true,
@@ -83,6 +97,13 @@ export default function RunPage() {
     setVariantFilter(variantId);
     setOffset(0);
     if (s || variantId) setView("attempts"); // filters apply to the attempt list
+  }
+
+  function showChanges(kind: MatrixChanges | undefined, variantId?: string) {
+    setChanges(kind ? { kind, variantId } : undefined);
+    setMatrixOffset(0);
+    setView("compare");
+    if (kind) document.getElementById("results")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   const elapsed = between(run.startedAt, run.finishedAt ?? (active ? null : run.lastActivityAt), now);
@@ -167,6 +188,24 @@ export default function RunPage() {
           </Card>
         )}
 
+        {multi && (analysis || analysisError) && (
+          <Card title="Compared with baseline" className="lg:col-span-3" padded={false}
+            actions={<span className="text-xs text-zinc-500">Green and red only when the difference is beyond noise</span>}>
+            {analysisError ? <div className="p-4"><Alert>{errorMessage(analysisError)}</Alert></div> : analysis && (
+              <BaselineComparison analysis={analysis} variants={run.variants}
+                onBaseline={(id) => { setBaselineId(id); if (changes) setChanges(undefined); }}
+                onShowChanges={(kind, id) => showChanges(kind, id)} />
+            )}
+          </Card>
+        )}
+
+        {multi && analysis?.scored && analysis.categories.some((c) => c.value !== null) && (
+          <Card title={<>Accuracy by <span className="font-mono">{analysis.groupBy}</span></>} className="lg:col-span-3" padded={false}
+            actions={<span className="text-xs text-zinc-500">From each item’s metadata</span>}>
+            <CategoryTable analysis={analysis} variants={run.variants} />
+          </Card>
+        )}
+
         {(hasConfig || Object.keys(run.trigger).length > 0) && (
           <Card title="Configuration" className="lg:col-span-3">
             <div className={cx("grid gap-6", multi ? "xl:grid-cols-[2fr_1fr]" : "md:grid-cols-2")}>
@@ -195,6 +234,7 @@ export default function RunPage() {
         )}
       </div>
 
+      <div id="results" className="scroll-mt-4" />
       <Card className="mt-6" padded={false}
         title={
           <span className="flex flex-wrap items-center gap-2">
@@ -218,7 +258,30 @@ export default function RunPage() {
         }
         actions={
           showMatrix
-            ? matrix && <span className="text-xs text-zinc-500 tabular-nums">{num(matrix.total)} {showRepeat ? "item × repeat rows" : "items"}</span>
+            ? (
+              <span className="flex items-center gap-3">
+                {run.scoring && (
+                  <Select aria-label="Filter items by result" className="w-56"
+                    value={changes ? `${changes.kind}:${changes.variantId ?? ""}` : ""}
+                    onChange={(e) => {
+                      const [kind, id] = e.target.value.split(":");
+                      showChanges((kind || undefined) as MatrixChanges | undefined, id || undefined);
+                    }}>
+                    <option value="">All items</option>
+                    <option value="disagree:">Results differ between variants</option>
+                    <option value="regressions:">Worse than baseline (any variant)</option>
+                    <option value="fixes:">Better than baseline (any variant)</option>
+                    {changes?.variantId && (
+                      <option value={`${changes.kind}:${changes.variantId}`}>
+                        {changes.kind === "regressions" ? "Worse" : "Better"} than baseline:{" "}
+                        {run.variants.find((v) => v.id === changes.variantId)?.name}
+                      </option>
+                    )}
+                  </Select>
+                )}
+                {matrix && <span className="text-xs whitespace-nowrap text-zinc-500 tabular-nums">{num(matrix.total)} {showRepeat ? "item × repeat rows" : "items"}</span>}
+              </span>
+            )
             : (
               <span className="flex items-center gap-3">
                 {multi && (
@@ -235,7 +298,7 @@ export default function RunPage() {
         {showMatrix ? (
           matrixError ? <div className="p-4"><Alert>{errorMessage(matrixError)}</Alert></div>
             : !matrix && matrixLoading ? <Loading />
-            : !matrix || matrix.rows.length === 0 ? <EmptyState title="No items" />
+            : !matrix || matrix.rows.length === 0 ? <EmptyState title={changes ? "No items match this filter" : "No items"} />
             : (
               <>
                 <Table>
@@ -287,8 +350,8 @@ export default function RunPage() {
           )}
       </Card>
       <p className="mt-3 text-xs text-zinc-500">
-        Scoring isn’t available yet. Outputs are stored as-is, so this run can be scored later without re-running it.
-        {" "}Run link: <span className="font-mono">/{org.slug}/runs/{run.number}</span>
+        {!run.scoring && "This run isn’t scored. Outputs are stored as-is, so it can be scored later without re-running it. "}
+        Run link: <span className="font-mono">/{org.slug}/runs/{run.number}</span>
       </p>
     </>
   );
