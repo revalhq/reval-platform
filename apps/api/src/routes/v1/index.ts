@@ -10,10 +10,12 @@ import { z } from "zod";
 import type { Config } from "../../config.js";
 import { organizations } from "../../db/schema.js";
 import { sha256 } from "../../lib/crypto.js";
+import { HttpError } from "../../lib/http.js";
 import { requireApiKey } from "../../plugins/auth.js";
 import {
   cancelRun, createRun, getOrgRun, leaseTasks, type Progress, progressFor, submitResults,
 } from "../../services/runs.js";
+import { analyzeRun, loadAnalysisRows } from "../../services/analysis.js";
 import { ScoringSchema } from "../../services/scoring.js";
 
 const RunStatus = z.enum(["queued", "running", "completed", "cancelled"]);
@@ -31,6 +33,46 @@ const RunSummary = z.object({
 const ErrorSchema = z.object({ error: z.object({ code: z.string(), message: z.string(), details: z.any().optional() }) });
 const RunParams = z.object({ runId: z.uuid() });
 const ConfigSchema = z.record(z.string(), z.unknown());
+const Interval = z.tuple([z.number(), z.number()]).nullable();
+const Verdict = z.enum(["better", "worse", "no_clear_difference", "not_enough_data"]);
+const ComparisonSchema = z.object({
+  diff: z.number().describe("Variant minus baseline"), ci95: Interval, ratio: z.number().nullable(),
+  verdict: Verdict, items: z.number().describe("Items both variants have a value for"),
+});
+const Summary = z.object({ count: z.number(), sum: z.number(), mean: z.number(), p50: z.number(), p95: z.number() });
+const ItemChange = z.object({
+  itemId: z.uuid(), externalId: z.string().nullable(), position: z.number(), category: z.string().nullable(),
+  baseline: z.object({ passed: z.number(), scored: z.number() }), variant: z.object({ passed: z.number(), scored: z.number() }),
+});
+const AnalysisSchema = z.object({
+  baselineVariantId: z.uuid().nullable(),
+  groupBy: z.string(), items: z.number(), maxRepeats: z.number(), scored: z.boolean(), resamples: z.number(),
+  variants: z.array(z.object({
+    variantId: z.uuid(), name: z.string(), attempts: z.number(), finished: z.number(), succeeded: z.number(),
+    successRate: z.number().nullable(),
+    accuracy: z.object({
+      value: z.number(), passed: z.number(), scored: z.number(), ci95: Interval, ciMethod: z.enum(["item_bootstrap", "wilson"]),
+    }).nullable(),
+    consistency: z.number().nullable(), allRepeatsCorrect: z.number().nullable(),
+    latency: z.object({ p50: z.number(), p95: z.number(), count: z.number() }).nullable(),
+    metadata: z.record(z.string(), Summary),
+    costPerCorrect: z.number().nullable(),
+  })),
+  comparisons: z.array(z.object({
+    variantId: z.uuid(), name: z.string(),
+    accuracy: ComparisonSchema.extend({
+      pValue: z.number().nullable(), pAdjusted: z.number().nullable(), minDetectable: z.number().nullable(),
+    }).nullable(),
+    costUsd: ComparisonSchema.nullable(),
+    costPerCorrect: z.object({ value: z.number().nullable(), baseline: z.number().nullable(), ratio: z.number().nullable() }).nullable(),
+    latencyP50: ComparisonSchema.nullable(),
+    regressions: z.array(ItemChange), fixes: z.array(ItemChange),
+  })),
+  categories: z.array(z.object({
+    value: z.string().nullable(), items: z.number(),
+    variants: z.record(z.string(), z.object({ passed: z.number(), scored: z.number(), accuracy: z.number().nullable() })),
+  })),
+});
 const VariantSchema = z.object({
   name: z.string().trim().min(1).max(50).describe("Label shown in the portal, unique within the run, e.g. 'gpt-5' or 'prompt-v2'"),
   config: ConfigSchema.optional().describe("What this variant tests; sent back with each of its tasks"),
@@ -213,6 +255,32 @@ export function v1Routes(config: Config): FastifyPluginAsyncZod {
       const run = await getOrgRun(app.db, req.apiKey!.orgId, req.params.runId);
       const progress = (await progressFor(app.db, [run.id])).get(run.id)!;
       return summary(run, await orgSlug(run.orgId), progress);
+    });
+
+    app.get("/runs/:runId/analysis", {
+      schema: {
+        tags, security, summary: "Compare variants with a baseline",
+        description: [
+          "Per-variant metrics (success, accuracy with a 95% interval, consistency, latency, metadata percentiles,",
+          "cost per correct answer) and each variant compared with the baseline, paired by item, with bootstrap",
+          "intervals and a verdict. Expected values are not included.",
+        ].join(" "),
+        params: RunParams,
+        querystring: z.object({
+          baseline: z.string().optional().describe("Baseline variant name. Default: 'baseline', else the first variant"),
+          groupBy: z.string().trim().min(1).max(100).regex(/^[^.\s]+(\.[^.\s]+)*$/).default("category")
+            .describe("Item metadata path for the accuracy breakdown"),
+        }),
+        response: { 200: AnalysisSchema, ...errors },
+      },
+    }, async (req) => {
+      const run = await getOrgRun(app.db, req.apiKey!.orgId, req.params.runId);
+      const { rows, variants } = await loadAnalysisRows(app.db, run.id);
+      const baselineId = req.query.baseline ? variants.find((v) => v.name === req.query.baseline)?.id : undefined;
+      if (req.query.baseline && !baselineId) {
+        throw new HttpError(422, "unknown_variant", `This run has no variant named '${req.query.baseline}'`);
+      }
+      return analyzeRun(rows, variants, { baselineId, groupBy: req.query.groupBy });
     });
 
     app.post("/runs/:runId/cancel", {

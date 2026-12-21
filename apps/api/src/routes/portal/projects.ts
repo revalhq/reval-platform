@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import {
@@ -8,6 +8,7 @@ import { audit } from "../../lib/audit.js";
 import { conflict, HttpError, notFound, slugify } from "../../lib/http.js";
 import { requireOrgRole } from "../../plugins/auth.js";
 import type { Db } from "../../db/client.js";
+import { analyzeRun, changedItems, loadAnalysisRows, pickBaseline } from "../../services/analysis.js";
 import {
   cancelRun, getOrgRun, MAX_VARIANTS, progressFor, variantsFor, variantStats,
 } from "../../services/runs.js";
@@ -509,15 +510,29 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       querystring: z.object({
         offset: z.coerce.number().int().min(0).default(0),
         limit: z.coerce.number().int().min(1).max(100).default(25),
+        changes: z.enum(["disagree", "regressions", "fixes"]).optional()
+          .describe("Only items whose results differ: between any variants, or worse / better than the baseline (scored runs)"),
+        baselineId: z.uuid().optional().describe("Baseline variant for `changes`; defaults like the analysis endpoint"),
+        variantId: z.uuid().optional().describe("With regressions/fixes: compare only this variant with the baseline"),
       }),
     },
     preHandler: requireOrgRole(),
   }, async (req) => {
-    const [run] = await app.db.select({ id: runs.id, totalAttempts: runs.totalAttempts }).from(runs)
+    const [run] = await app.db.select({ id: runs.id, totalAttempts: runs.totalAttempts, repeats: runs.repeats }).from(runs)
       .where(and(eq(runs.orgId, req.params.orgId), eq(runs.number, req.params.runNumber)));
     if (!run) throw notFound("Run");
     const variants = (await variantsFor(app.db, [run.id])).get(run.id)!;
-    const total = run.totalAttempts / Math.max(1, variants.length);
+    let total = run.totalAttempts / Math.max(1, variants.length);
+
+    // With `changes`, only the matching items (all their repeats) are listed.
+    let onlyItems: string[] | undefined;
+    if (req.query.changes) {
+      const { rows: analysisRows, variants: av } = await loadAnalysisRows(app.db, run.id);
+      const baselineId = pickBaseline(av, req.query.baselineId);
+      onlyItems = [...changedItems(analysisRows, req.query.changes, baselineId, req.query.variantId)];
+      total = onlyItems.length * run.repeats;
+      if (onlyItems.length === 0) return { variants: variants.map(publicVariant), rows: [], total: 0 };
+    }
 
     // Attempts are dense (every item × repeat × variant exists), so a page of rows is a contiguous
     // slice of attempts in (position, repeat, variant) order.
@@ -527,7 +542,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
               input: datasetItems.input, expected: datasetItems.expected },
     }).from(attempts).innerJoin(datasetItems, eq(datasetItems.id, attempts.itemId))
       .innerJoin(runVariants, eq(runVariants.id, attempts.variantId))
-      .where(eq(attempts.runId, run.id))
+      .where(and(eq(attempts.runId, run.id), onlyItems ? inArray(attempts.itemId, onlyItems) : undefined))
       .orderBy(asc(datasetItems.position), asc(attempts.repeatIndex), asc(runVariants.position))
       .offset(req.query.offset * variants.length).limit(req.query.limit * variants.length);
 
@@ -538,6 +553,31 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       else matrix.push({ item, repeatIndex: a.repeatIndex, attempts: [a] });
     }
     return { variants: variants.map(publicVariant), rows: matrix, total };
+  });
+
+  app.get("/:orgId/runs/:runNumber/analysis", {
+    schema: {
+      tags: rTags, summary: "Compare a run's variants with a baseline, with 95% intervals",
+      description: [
+        "Per variant: success, accuracy (item-clustered interval when there are repeats), consistency, latency,",
+        "numeric metadata percentiles and cost per correct answer. Per variant vs the baseline: accuracy, cost and",
+        "latency differences, paired by item, with bootstrap intervals and verdicts; items that regressed or were fixed.",
+        "Accuracy broken down by an item metadata field (`groupBy`, default `category`).",
+      ].join(" "),
+      params: RunParams,
+      querystring: z.object({
+        baselineId: z.uuid().optional().describe("Variant to compare with. Default: the one named 'baseline', else the first"),
+        groupBy: z.string().trim().min(1).max(100).regex(/^[^.\s]+(\.[^.\s]+)*$/).default("category")
+          .describe("Item metadata path for the accuracy breakdown"),
+      }),
+    },
+    preHandler: requireOrgRole(),
+  }, async (req) => {
+    const [run] = await app.db.select({ id: runs.id }).from(runs)
+      .where(and(eq(runs.orgId, req.params.orgId), eq(runs.number, req.params.runNumber)));
+    if (!run) throw notFound("Run");
+    const { rows, variants } = await loadAnalysisRows(app.db, run.id);
+    return analyzeRun(rows, variants, { baselineId: req.query.baselineId, groupBy: req.query.groupBy });
   });
 
   app.post("/:orgId/runs/:runNumber/score", {

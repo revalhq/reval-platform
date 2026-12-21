@@ -1221,6 +1221,748 @@
         }
       }
     },
+    "/v1/runs/{runId}/analysis": {
+      "get": {
+        "summary": "Compare variants with a baseline",
+        "tags": [
+          "Public API"
+        ],
+        "description": "Per-variant metrics (success, accuracy with a 95% interval, consistency, latency, metadata percentiles, cost per correct answer) and each variant compared with the baseline, paired by item, with bootstrap intervals and a verdict. Expected values are not included.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "baseline",
+            "required": false,
+            "description": "Baseline variant name. Default: 'baseline', else the first variant"
+          },
+          {
+            "schema": {
+              "default": "category",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[^.\\s]+(\\.[^.\\s]+)*$"
+            },
+            "in": "query",
+            "name": "groupBy",
+            "required": false,
+            "description": "Item metadata path for the accuracy breakdown"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "runId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "apiKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "baselineVariantId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "groupBy": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxRepeats": {
+                      "type": "number"
+                    },
+                    "scored": {
+                      "type": "boolean"
+                    },
+                    "resamples": {
+                      "type": "number"
+                    },
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "variantId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "attempts": {
+                            "type": "number"
+                          },
+                          "finished": {
+                            "type": "number"
+                          },
+                          "succeeded": {
+                            "type": "number"
+                          },
+                          "successRate": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "accuracy": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "number"
+                              },
+                              "passed": {
+                                "type": "number"
+                              },
+                              "scored": {
+                                "type": "number"
+                              },
+                              "ci95": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "ciMethod": {
+                                "type": "string",
+                                "enum": [
+                                  "item_bootstrap",
+                                  "wilson"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "passed",
+                              "scored",
+                              "ci95",
+                              "ciMethod"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "consistency": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "allRepeatsCorrect": {
+                            "nullable": true,
+                            "type": "number"
+                          },
+                          "latency": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "p50": {
+                                "type": "number"
+                              },
+                              "p95": {
+                                "type": "number"
+                              },
+                              "count": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "p50",
+                              "p95",
+                              "count"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "metadata": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "count": {
+                                  "type": "number"
+                                },
+                                "sum": {
+                                  "type": "number"
+                                },
+                                "mean": {
+                                  "type": "number"
+                                },
+                                "p50": {
+                                  "type": "number"
+                                },
+                                "p95": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "count",
+                                "sum",
+                                "mean",
+                                "p50",
+                                "p95"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "costPerCorrect": {
+                            "nullable": true,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "variantId",
+                          "name",
+                          "attempts",
+                          "finished",
+                          "succeeded",
+                          "successRate",
+                          "accuracy",
+                          "consistency",
+                          "allRepeatsCorrect",
+                          "latency",
+                          "metadata",
+                          "costPerCorrect"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "comparisons": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "variantId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "accuracy": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "diff": {
+                                "type": "number",
+                                "description": "Variant minus baseline"
+                              },
+                              "ci95": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "ratio": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "verdict": {
+                                "type": "string",
+                                "enum": [
+                                  "better",
+                                  "worse",
+                                  "no_clear_difference",
+                                  "not_enough_data"
+                                ]
+                              },
+                              "items": {
+                                "type": "number",
+                                "description": "Items both variants have a value for"
+                              },
+                              "pValue": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "pAdjusted": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "minDetectable": {
+                                "nullable": true,
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "diff",
+                              "ci95",
+                              "ratio",
+                              "verdict",
+                              "items",
+                              "pValue",
+                              "pAdjusted",
+                              "minDetectable"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "costUsd": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "diff": {
+                                "type": "number",
+                                "description": "Variant minus baseline"
+                              },
+                              "ci95": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "ratio": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "verdict": {
+                                "type": "string",
+                                "enum": [
+                                  "better",
+                                  "worse",
+                                  "no_clear_difference",
+                                  "not_enough_data"
+                                ]
+                              },
+                              "items": {
+                                "type": "number",
+                                "description": "Items both variants have a value for"
+                              }
+                            },
+                            "required": [
+                              "diff",
+                              "ci95",
+                              "ratio",
+                              "verdict",
+                              "items"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "costPerCorrect": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "baseline": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "ratio": {
+                                "nullable": true,
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "baseline",
+                              "ratio"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "latencyP50": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "diff": {
+                                "type": "number",
+                                "description": "Variant minus baseline"
+                              },
+                              "ci95": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "ratio": {
+                                "nullable": true,
+                                "type": "number"
+                              },
+                              "verdict": {
+                                "type": "string",
+                                "enum": [
+                                  "better",
+                                  "worse",
+                                  "no_clear_difference",
+                                  "not_enough_data"
+                                ]
+                              },
+                              "items": {
+                                "type": "number",
+                                "description": "Items both variants have a value for"
+                              }
+                            },
+                            "required": [
+                              "diff",
+                              "ci95",
+                              "ratio",
+                              "verdict",
+                              "items"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "regressions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "itemId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "externalId": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "type": "number"
+                                },
+                                "category": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "baseline": {
+                                  "type": "object",
+                                  "properties": {
+                                    "passed": {
+                                      "type": "number"
+                                    },
+                                    "scored": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "passed",
+                                    "scored"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "variant": {
+                                  "type": "object",
+                                  "properties": {
+                                    "passed": {
+                                      "type": "number"
+                                    },
+                                    "scored": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "passed",
+                                    "scored"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "itemId",
+                                "externalId",
+                                "position",
+                                "category",
+                                "baseline",
+                                "variant"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "fixes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "itemId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "externalId": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "type": "number"
+                                },
+                                "category": {
+                                  "nullable": true,
+                                  "type": "string"
+                                },
+                                "baseline": {
+                                  "type": "object",
+                                  "properties": {
+                                    "passed": {
+                                      "type": "number"
+                                    },
+                                    "scored": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "passed",
+                                    "scored"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "variant": {
+                                  "type": "object",
+                                  "properties": {
+                                    "passed": {
+                                      "type": "number"
+                                    },
+                                    "scored": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "passed",
+                                    "scored"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "itemId",
+                                "externalId",
+                                "position",
+                                "category",
+                                "baseline",
+                                "variant"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "variantId",
+                          "name",
+                          "accuracy",
+                          "costUsd",
+                          "costPerCorrect",
+                          "latencyP50",
+                          "regressions",
+                          "fixes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "items": {
+                            "type": "number"
+                          },
+                          "variants": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "passed": {
+                                  "type": "number"
+                                },
+                                "scored": {
+                                  "type": "number"
+                                },
+                                "accuracy": {
+                                  "nullable": true,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "passed",
+                                "scored",
+                                "accuracy"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "items",
+                          "variants"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "baselineVariantId",
+                    "groupBy",
+                    "items",
+                    "maxRepeats",
+                    "scored",
+                    "resamples",
+                    "variants",
+                    "comparisons",
+                    "categories"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runs/{runId}/cancel": {
       "post": {
         "summary": "Cancel a run",
@@ -2721,6 +3463,103 @@
             "in": "query",
             "name": "limit",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "disagree",
+                "regressions",
+                "fixes"
+              ]
+            },
+            "in": "query",
+            "name": "changes",
+            "required": false,
+            "description": "Only items whose results differ: between any variants, or worse / better than the baseline (scored runs)"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "baselineId",
+            "required": false,
+            "description": "Baseline variant for `changes`; defaults like the analysis endpoint"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "variantId",
+            "required": false,
+            "description": "With regressions/fixes: compare only this variant with the baseline"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "maximum": 9007199254740991
+            },
+            "in": "path",
+            "name": "runNumber",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/portal/orgs/{orgId}/runs/{runNumber}/analysis": {
+      "get": {
+        "summary": "Compare a run's variants with a baseline, with 95% intervals",
+        "tags": [
+          "Portal: runs"
+        ],
+        "description": "Per variant: success, accuracy (item-clustered interval when there are repeats), consistency, latency, numeric metadata percentiles and cost per correct answer. Per variant vs the baseline: accuracy, cost and latency differences, paired by item, with bootstrap intervals and verdicts; items that regressed or were fixed. Accuracy broken down by an item metadata field (`groupBy`, default `category`).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "baselineId",
+            "required": false,
+            "description": "Variant to compare with. Default: the one named 'baseline', else the first"
+          },
+          {
+            "schema": {
+              "default": "category",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[^.\\s]+(\\.[^.\\s]+)*$"
+            },
+            "in": "query",
+            "name": "groupBy",
+            "required": false,
+            "description": "Item metadata path for the accuracy breakdown"
           },
           {
             "schema": {

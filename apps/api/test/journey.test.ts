@@ -461,6 +461,31 @@ describe("user journey", () => {
       JOIN attempts a ON a.id = e.attempt_id WHERE a.run_id = ${runId}`) as unknown as { rows: { n: number }[] }).rows;
     expect(n).toBe(6); // replaced, not duplicated
 
+    // Analysis: "good" (now p001 and p003 right) vs "bad" (p001 right, p003 errored).
+    const analysis = await call("GET", `/portal/orgs/${orgId}/runs/${runNumber}/analysis?baselineId=${good.variantId}`);
+    expect(analysis.status).toBe(200);
+    expect(analysis.body).toMatchObject({ baselineVariantId: good.variantId, items: 3, maxRepeats: 1, scored: true });
+    expect(analysis.body.variants[1]).toMatchObject({ name: "bad", successRate: 2 / 3, accuracy: { passed: 1, scored: 3, ciMethod: "wilson" } });
+    const [vsGood] = analysis.body.comparisons;
+    expect(vsGood.name).toBe("bad");
+    expect(vsGood.accuracy.diff).toBeCloseTo(-1 / 3);
+    expect(vsGood.regressions.map((c: { externalId: string }) => c.externalId)).toEqual(["p003"]);
+    expect(vsGood.fixes).toEqual([]);
+
+    const regressions = await call("GET",
+      `/portal/orgs/${orgId}/runs/${runNumber}/matrix?changes=regressions&baselineId=${good.variantId}`);
+    expect(regressions.body.total).toBe(1);
+    expect(regressions.body.rows.map((r: { item: { externalId: string } }) => r.item.externalId)).toEqual(["p003"]);
+    const disagree = await call("GET", `/portal/orgs/${orgId}/runs/${runNumber}/matrix?changes=disagree`);
+    expect(disagree.body.total).toBe(1);
+
+    // The same analysis for client packages, by variant name, without expected values.
+    const v1 = await api("GET", `/v1/runs/${runId}/analysis?baseline=good`);
+    expect(v1.status).toBe(200);
+    expect(v1.body.comparisons[0].regressions).toHaveLength(1);
+    expect(JSON.stringify(v1.body)).not.toContain("Fay");
+    expect((await api("GET", `/v1/runs/${runId}/analysis?baseline=nope`)).status).toBe(422);
+
     // A run without scoring has no scores.
     const plain = await call("GET", `/portal/orgs/${orgId}/runs/1`);
     expect(plain.body.run.scoring).toBeNull();
