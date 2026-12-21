@@ -127,6 +127,26 @@ strings (`model`, raw text) are stored and shown per attempt but not summed. Rev
 prices: compute `costUsd` in the client from the token counts and your provider's current prices.
 Usage is counted for errored attempts as well, since they cost money too.
 
+### Scoring (exact match)
+
+Send `scoring` with `POST /v1/runs` and the server compares every finished attempt's output with the
+item's `expected` value as results arrive. `expected` still never leaves the server.
+
+```json
+{ "project": "course-matcher", "dataset": "personas-v1",
+  "scoring": { "method": "exact_match", "outputPath": "course", "expectedPath": "course" } }
+```
+
+| Field | Meaning |
+|---|---|
+| `outputPath` / `expectedPath` | Dot paths into the output / expected value (`course`, `answer.value`, `items.0`). Omit to compare the whole value |
+| `caseSensitive` | Default `false`: strings are trimmed and compared case-insensitively. Other values compare by JSON |
+
+Errored and abandoned attempts count as wrong, so accuracy is correct / finished attempts. The run page
+shows accuracy (with a 95% confidence interval) per variant and a Correct/Wrong badge on each attempt.
+To score a finished run, or re-score it with different settings, without running anything again:
+`POST /portal/orgs/:orgId/runs/:number/score` with the same object.
+
 ### How a client app handles variants
 
 A client's app doesn't need to know about Reval or about which variants exist. Each task arrives with its
@@ -210,7 +230,8 @@ Organizations → members (owner/admin/member) → projects → datasets → imm
 Projects also hold saved **variants** (named configs). Editing items in the portal saves a new version.
 Runs belong to a project and a dataset version, and have one or more **variants** (the configurations
 being compared) plus `tags`. Each run has one **attempt** per item × repeat × variant, holding the output,
-error, latency and client metadata (tokens, cost, model). An empty `evaluations` table is reserved for the scoring stage.
+error, latency and client metadata (tokens, cost, model). A scored run (`runs.scoring`) has one `evaluations`
+row per attempt and evaluator (only `exact_match` so far) holding `{ pass, actual, expected, reason? }`.
 
 ## Portal
 
@@ -219,8 +240,8 @@ slug, matching the links the API hands out (`/{org}/runs/{number}`, Stripe's `/{
 
 - `/login`, `/register`, `/account` (change password)
 - `/{org}/runs` – pipeline-style list: outcome, config, tags, trigger, live progress; filter by project/status
-- `/{org}/runs/{number}` – progress, latency p50/p95, config, attempts (filter by status, expand for input/expected/output/metadata), cancel.
-  Multi-variant runs add a per-variant summary (success, latency, summed numeric metadata such as cost), a config
+- `/{org}/runs/{number}` – progress, latency p50/p95, accuracy for scored runs, config, attempts (filter by status, expand for input/expected/output/metadata, Correct/Wrong badges), cancel.
+  Multi-variant runs add a per-variant summary (accuracy, success, latency, summed numeric metadata such as cost), a config
   diff, and a Compare view with items as rows and variants as columns
 - `/{org}/projects` → `/{org}/projects/{project}` (datasets, saved variants) → `/{org}/projects/{project}/datasets/{dataset}`
   (upload JSONL, browse versions, edit items: changes are kept as a draft and saved as a new version)
@@ -235,6 +256,6 @@ slug, matching the links the API hands out (`/{org}/runs/{number}`, Stripe's `/{
 
 - Inviting members to an organization
 - Rerun / runner mode
-- Evaluation (scoring) stage
+- Scoring beyond exact match (LLM judges, numeric tolerance), and a portal form to set scoring (the API exists)
 - Dataset upload through `/v1` (for CI pipelines)
 - Email verification and password reset

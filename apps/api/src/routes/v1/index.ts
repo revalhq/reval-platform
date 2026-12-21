@@ -14,6 +14,7 @@ import { requireApiKey } from "../../plugins/auth.js";
 import {
   cancelRun, createRun, getOrgRun, leaseTasks, type Progress, progressFor, submitResults,
 } from "../../services/runs.js";
+import { ScoringSchema } from "../../services/scoring.js";
 
 const RunStatus = z.enum(["queued", "running", "completed", "cancelled"]);
 const ProgressSchema = z.object({
@@ -94,6 +95,11 @@ export function v1Routes(config: Config): FastifyPluginAsyncZod {
           limit: z.int().positive().optional().describe("Only run the first N items"),
           trigger: z.record(z.string(), z.unknown()).optional()
             .describe("Client info, e.g. { client: 'node', version: '0.1.0', ci: true }"),
+          scoring: ScoringSchema.optional().describe([
+            "Score outputs against the dataset's expected values as results arrive, e.g.",
+            "{ method: 'exact_match', outputPath: 'course', expectedPath: 'course' }. The portal then shows",
+            "accuracy per variant. Expected values still never leave the server.",
+          ].join(" ")),
         }),
         response: {
           201: RunSummary.extend({
@@ -113,7 +119,7 @@ export function v1Routes(config: Config): FastifyPluginAsyncZod {
         orgId: req.apiKey!.orgId, apiKeyId: req.apiKey!.keyId,
         project: b.project, dataset: b.dataset, datasetVersion: b.datasetVersion,
         name: b.name, config: b.config, variants: b.variants, tags: b.tags, repeats: b.repeats, timeoutMs: b.timeoutMs,
-        maxLeases: 3, limit: b.limit, trigger: b.trigger,
+        maxLeases: 3, limit: b.limit, trigger: b.trigger, scoring: b.scoring,
       });
       const progress = (await progressFor(app.db, [run.id])).get(run.id)!;
       reply.code(201);

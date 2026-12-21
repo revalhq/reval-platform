@@ -22,9 +22,13 @@ solver, and send outputs back. The backend stores everything and the portal show
   runs all of them, and runs snapshot configs into `run_variants`. Dataset versions stay immutable: portal edits
   (`POST …/versions/:v/edits`, latest version only) create a new version.
 - **`expected` values never leave the server.** Clients only receive `input`.
-- **Evaluation/scoring is out of scope for now.** The `evaluations` table is a placeholder. Raw outputs
-  are always stored so runs can be scored later without re-executing.
-- **Rerun is out of scope for now.** (Later: re-score stored outputs, and a "runner mode" CLI that polls for queued runs.)
+- **Scoring: exact match only, for now.** A run can carry a `scoring` config (`POST /v1/runs` or
+  `POST /portal/orgs/:orgId/runs/:n/score`), e.g. `{ method: "exact_match", outputPath: "course" }`.
+  The server compares outputs with `expected` (`src/services/scoring.ts`), stores one `evaluations` row
+  per attempt and evaluator, and reports accuracy (with a 95% Wilson interval) per variant. Errored and
+  abandoned attempts count as wrong. Raw outputs are always stored, so the portal endpoint re-scores a run
+  without re-executing. LLM-judge metrics (friendliness, factuality) are still future work.
+- **Rerun is out of scope for now.** (Later: a "runner mode" CLI that polls for queued runs.)
 - **Cheating safeguards are out of scope** (clients evaluate their own product). No offline/air-gapped support.
 - **Billing via Stripe** (Checkout + webhooks + customer portal). `BILLING_MODE=dev` bypasses Stripe locally; refused in production.
 - **Organizations from day one:** org → members (owner/admin/member) → projects → datasets → immutable versions → items.
@@ -41,6 +45,7 @@ solver, and send outputs back. The backend stores everything and the portal show
   - `src/routes/portal` – portal API for the Next.js UI (session cookie auth)
   - `src/routes/webhooks.ts` – Stripe
   - `src/services/runs.ts` – run lifecycle: create, lease, submit results, finalize, cancel
+  - `src/services/scoring.ts` – exact-match scoring of attempts, accuracy per variant
   - `src/db/schema.ts` – schema; `drizzle/` – generated migrations
   - `openapi.json` – exported contract for client packages (`npm run openapi`)
 - `apps/portal` – Next.js 16 admin portal (App Router, client components + SWR, Tailwind v4)

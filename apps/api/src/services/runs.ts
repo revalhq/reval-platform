@@ -16,6 +16,7 @@ import {
   attempts, datasetItems, datasets, datasetVersions, projects, projectVariants, runs, runVariants, usageRecords,
 } from "../db/schema.js";
 import { currentPeriod, HttpError, notFound } from "../lib/http.js";
+import { type Scoring, scoreAttempts, scoresByVariant, type VariantScore } from "./scoring.js";
 
 export type AttemptStatus = (typeof attempts.status.enumValues)[number];
 export type Progress = Record<AttemptStatus, number> & { total: number; done: number };
@@ -55,6 +56,7 @@ export interface CreateRunInput {
   maxLeases: number;
   limit?: number;             // only the first N items (quick smoke runs)
   trigger?: Record<string, unknown>;
+  scoring?: Scoring;          // compare outputs with expected values as results arrive
 }
 
 export const MAX_VARIANTS = 10;
@@ -134,6 +136,7 @@ export async function createRun(db: Db, input: CreateRunInput) {
       name: input.name, config: variants.length === 1 ? variants[0]!.config : {}, tags: input.tags ?? [],
       repeats: input.repeats, timeoutMs: input.timeoutMs, maxLeases: input.maxLeases,
       totalAttempts: itemCount * input.repeats * variants.length, trigger: input.trigger ?? {}, apiKeyId: input.apiKeyId,
+      scoring: input.scoring ?? null,
     }).returning();
 
     const createdVariants = await tx.insert(runVariants)
@@ -171,12 +174,14 @@ export interface VariantStats {
   latencyP95: number | null;
   /** Sums of numeric client metadata (tokens, cost...) over finished attempts, with how many reported it. */
   metadataTotals: Record<string, { sum: number; count: number }>;
+  /** Exact-match accuracy, when the run is scored */
+  score: VariantScore | null;
 }
 
 /** Per-variant progress, latency and metadata totals, for comparing configurations side by side. */
 export async function variantStats(db: Db, runId: string): Promise<VariantStats[]> {
   const variants = (await variantsFor(db, [runId])).get(runId)!;
-  const [statusRows, latencyRows, metaRows] = await Promise.all([
+  const [statusRows, latencyRows, metaRows, scores] = await Promise.all([
     db.select({ variantId: attempts.variantId, status: attempts.status, n: sql<number>`count(*)::int` })
       .from(attempts).where(eq(attempts.runId, runId)).groupBy(attempts.variantId, attempts.status),
     db.select({
@@ -190,12 +195,13 @@ export async function variantStats(db: Db, runId: string): Promise<VariantStats[
       FROM attempts a CROSS JOIN LATERAL jsonb_each(a.metadata) AS m(key, value)
       WHERE a.run_id = ${runId} AND a.status IN ('succeeded', 'errored') AND jsonb_typeof(m.value) = 'number'
       GROUP BY a.variant_id, m.key`),
+    scoresByVariant(db, runId),
   ]);
 
   const stats = new Map<string, VariantStats>(variants.map((v) => [v.id, {
     variantId: v.id,
     progress: { ...Object.fromEntries(ALL_STATUSES.map((s) => [s, 0])), total: 0, done: 0 } as Progress,
-    latencyP50: null, latencyP95: null, metadataTotals: {},
+    latencyP50: null, latencyP95: null, metadataTotals: {}, score: scores.get(v.id) ?? null,
   }]));
   for (const r of statusRows) {
     const p = stats.get(r.variantId)!.progress;
@@ -245,6 +251,7 @@ export async function leaseTasks(db: Db, orgId: string, runId: string, max: numb
   const [{ variantCount }] = await db.select({ variantCount: sql<number>`count(*)::int` })
     .from(runVariants).where(eq(runVariants.runId, runId)) as [{ variantCount: number }];
   const maxGroups = Math.max(1, Math.floor(max / Math.max(1, variantCount)));
+  const abandonedIds: string[] = [];
 
   const tasks = await db.transaction(async (tx) => {
     // Serialize leasing within this run so two clients never split one item's group between them.
@@ -252,11 +259,13 @@ export async function leaseTasks(db: Db, orgId: string, runId: string, max: numb
     await tx.execute(sql`SELECT id FROM runs WHERE id = ${runId} FOR UPDATE`);
 
     // Attempts whose lease expired too many times are given up on.
-    await tx.execute(sql`
+    const abandonedResult = await tx.execute(sql`
       UPDATE attempts SET status = 'abandoned', lease_id = NULL, completed_at = now(),
         error = 'No result received after ' || lease_count || ' lease(s)'
       WHERE run_id = ${runId} AND status = 'leased' AND lease_expires_at < now()
-        AND lease_count >= ${run.maxLeases}`);
+        AND lease_count >= ${run.maxLeases}
+      RETURNING id`);
+    abandonedIds.push(...(abandonedResult as unknown as { rows: { id: string }[] }).rows.map((r) => String(r.id)));
 
     // Pick the next groups in (repeat, item) order, then lease every available attempt in them.
     // An attempt is available when pending, or leased with an expired lease.
@@ -310,6 +319,7 @@ export async function leaseTasks(db: Db, orgId: string, runId: string, max: numb
       }));
   });
 
+  if (run.scoring) await scoreAttempts(db, runId, abandonedIds); // abandoned attempts score as failures
   await finalizeIfDone(db, runId); // abandoning may have finished the run
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(attempts)
     .where(and(eq(attempts.runId, runId), inArray(attempts.status, ["pending", "leased"]))) as [{ n: number }];
@@ -366,6 +376,7 @@ export async function submitResults(db: Db, orgId: string, runId: string, result
     }
   });
 
+  if (run.scoring) await scoreAttempts(db, runId, accepted);
   await finalizeIfDone(db, runId);
   const [fresh] = await db.select().from(runs).where(eq(runs.id, runId));
   return { run: fresh!, accepted, rejected };

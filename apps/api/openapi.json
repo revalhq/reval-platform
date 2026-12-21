@@ -272,6 +272,39 @@
                     "description": "Client info, e.g. { client: 'node', version: '0.1.0', ci: true }",
                     "type": "object",
                     "additionalProperties": {}
+                  },
+                  "scoring": {
+                    "description": "Score outputs against the dataset's expected values as results arrive, e.g. { method: 'exact_match', outputPath: 'course', expectedPath: 'course' }. The portal then shows accuracy per variant. Expected values still never leave the server.",
+                    "type": "object",
+                    "properties": {
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "exact_match"
+                        ],
+                        "description": "How outputs are compared with expected values"
+                      },
+                      "outputPath": {
+                        "description": "Field of the output to compare, e.g. 'course'. Omit to compare the whole output",
+                        "type": "string",
+                        "maxLength": 200,
+                        "pattern": "^[^.\\s]+(\\.[^.\\s]+)*$"
+                      },
+                      "expectedPath": {
+                        "description": "Field of the expected value to compare. Omit to compare the whole expected value",
+                        "type": "string",
+                        "maxLength": 200,
+                        "pattern": "^[^.\\s]+(\\.[^.\\s]+)*$"
+                      },
+                      "caseSensitive": {
+                        "default": false,
+                        "description": "Compare strings case-sensitively (they are always trimmed)",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "method"
+                    ]
                   }
                 },
                 "required": [
@@ -2689,6 +2722,82 @@
             "name": "limit",
             "required": false
           },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "orgId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "maximum": 9007199254740991
+            },
+            "in": "path",
+            "name": "runNumber",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response"
+          }
+        }
+      }
+    },
+    "/portal/orgs/{orgId}/runs/{runNumber}/score": {
+      "post": {
+        "summary": "Score (or re-score) a run's stored outputs",
+        "tags": [
+          "Portal: runs"
+        ],
+        "description": "Sets the run's scoring config and compares every finished attempt with its expected value. Nothing is re-run.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "exact_match"
+                    ],
+                    "description": "How outputs are compared with expected values"
+                  },
+                  "outputPath": {
+                    "description": "Field of the output to compare, e.g. 'course'. Omit to compare the whole output",
+                    "type": "string",
+                    "maxLength": 200,
+                    "pattern": "^[^.\\s]+(\\.[^.\\s]+)*$"
+                  },
+                  "expectedPath": {
+                    "description": "Field of the expected value to compare. Omit to compare the whole expected value",
+                    "type": "string",
+                    "maxLength": 200,
+                    "pattern": "^[^.\\s]+(\\.[^.\\s]+)*$"
+                  },
+                  "caseSensitive": {
+                    "default": false,
+                    "description": "Compare strings case-sensitively (they are always trimmed)",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "method"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
           {
             "schema": {
               "type": "string",

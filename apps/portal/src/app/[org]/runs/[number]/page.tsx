@@ -5,7 +5,8 @@ import { useParams } from "next/navigation";
 import { Fragment, useState } from "react";
 import useSWR from "swr";
 import {
-  AttemptStatusBadge, ConfigChips, isActive, ProgressBar, ProgressLegend, RunStatusBadge, Tags, triggerLabel,
+  accuracyLabel, AttemptStatusBadge, combineScores, ConfigChips, isActive, ProgressBar, ProgressLegend, RunStatusBadge,
+  ScoreBadge, scoringLabel, Tags, triggerLabel,
 } from "@/components/run-ui";
 import {
   Alert, Badge, Button, Card, cx, EmptyState, JsonView, Loading, PageHeader, Pager, Select, Table, Td, Th, useNow,
@@ -130,6 +131,10 @@ export default function RunPage() {
             <Stat label="Latency p50" value={duration(toMs(stats.latencyP50))} />
             <Stat label="Latency p95" value={duration(toMs(stats.latencyP95))} />
             <Stat label="Success rate" value={run.progress.done ? `${Math.round((run.progress.succeeded / run.progress.done) * 100)}%` : "—"} />
+            {run.scoring && (
+              <Stat label="Accuracy" value={multi ? accuracyLabel(combineScores(stats.variants.map((v) => v.score)))
+                : accuracyLabel(stats.variants[0]?.score, true)} />
+            )}
             {usageTotals.map((u) => <Stat key={u.key} label={metaLabel(u.key)} value={formatMeta(u.key, u.sum)} />)}
           </dl>
         </Card>
@@ -147,6 +152,7 @@ export default function RunPage() {
             {multi && <><Dt>Variants</Dt><Dd>{run.variants.length}, run side by side per item</Dd></>}
             <Dt>Repeats</Dt><Dd>{run.repeats}× per item{multi && " and variant"}</Dd>
             <Dt>Timeout</Dt><Dd>{duration(run.timeoutMs)} per attempt</Dd>
+            <Dt>Scoring</Dt><Dd>{run.scoring ? <span className="font-mono text-xs">{scoringLabel(run.scoring)}</span> : <span className="text-zinc-500">Not scored</span>}</Dd>
             <Dt>Started</Dt><Dd>{dateTime(run.startedAt)}</Dd>
             <Dt>Finished</Dt><Dd>{dateTime(run.finishedAt)}</Dd>
             <Dt>Last activity</Dt><Dd>{run.lastActivityAt ? timeAgo(run.lastActivityAt, now) : "—"}</Dd>
@@ -315,6 +321,8 @@ function VariantsTable({ variants, stats, onSelect }: {
     return xs.length > 1 && new Set(xs).size > 1 ? pick(xs) : null;
   };
   const bestSuccess = best(stats.map((s) => successRate(s.progress)), (xs) => Math.max(...xs));
+  const scored = stats.some((s) => s.score !== null);
+  const bestAccuracy = best(stats.map((s) => s.score?.accuracy ?? null), (xs) => Math.max(...xs));
   const bestP50 = best(stats.map((s) => s.latencyP50), (xs) => Math.min(...xs));
   const bestP95 = best(stats.map((s) => s.latencyP95), (xs) => Math.min(...xs));
   // Lowest total is "best" only for keys where that's clearly true (cost), not for token counts.
@@ -329,6 +337,7 @@ function VariantsTable({ variants, stats, onSelect }: {
         <tr>
           <Th>Variant</Th>
           <Th className="w-56">Progress</Th>
+          {scored && <Th className="w-32 text-right">Accuracy</Th>}
           <Th className="w-24 text-right">Success</Th>
           <Th className="w-24 text-right">p50</Th>
           <Th className="w-24 text-right">p95</Th>
@@ -362,6 +371,18 @@ function VariantsTable({ variants, stats, onSelect }: {
                   )}
                 </div>
               </Td>
+              {scored && (
+                <Td className="text-right tabular-nums">
+                  <div className="text-zinc-900">
+                    <Best on={s.score?.accuracy != null && s.score.accuracy === bestAccuracy}>{accuracyLabel(s.score)}</Best>
+                  </div>
+                  {s.score && (
+                    <div className="text-[11px] whitespace-nowrap text-zinc-500" title="Correct / scored attempts, and the 95% confidence interval">
+                      {num(s.score.passed)}/{num(s.score.scored)}{s.score.ci95 && ` · ${accuracyLabel(s.score, true).split(" ")[1]}`}
+                    </div>
+                  )}
+                </Td>
+              )}
               <Td className="text-right tabular-nums">
                 <Best on={rate !== null && rate === bestSuccess}>{rate === null ? "—" : `${Math.round(rate * 100)}%`}</Best>
               </Td>
@@ -469,6 +490,7 @@ function MatrixRowView({ row, variants, showRepeat, colSpan }: {
                 <>
                   <div className="flex items-center gap-2">
                     <AttemptStatusBadge status={a.status} />
+                    <ScoreBadge score={a.score} />
                     <span className="text-xs text-zinc-500 tabular-nums">{duration(a.latencyMs)}</span>
                   </div>
                   {a.error
@@ -500,6 +522,7 @@ function MatrixRowView({ row, variants, showRepeat, colSpan }: {
                     <div className="mb-2 flex flex-wrap items-center gap-2">
                       <span className="font-mono text-sm font-medium text-zinc-900">{v.name}</span>
                       <AttemptStatusBadge status={a.status} />
+                      <ScoreBadge score={a.score} />
                       <span className="text-xs text-zinc-500 tabular-nums">{duration(a.latencyMs)}</span>
                     </div>
                     {a.error ? <JsonView value={a.error} className="bg-red-50 text-red-800 ring-red-200" />
@@ -550,7 +573,10 @@ function AttemptRow({ attempt: a, showRepeat, showVariant, colSpan }: {
         {showVariant && <Td className="font-mono text-xs whitespace-nowrap text-zinc-700">{a.variant.name}</Td>}
         {showRepeat && <Td className="text-zinc-600 tabular-nums">{a.repeatIndex + 1}</Td>}
         <Td>
-          <AttemptStatusBadge status={a.status} />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <AttemptStatusBadge status={a.status} />
+            <ScoreBadge score={a.score} />
+          </div>
           {a.leaseCount > 1 && <div className="mt-1 text-[11px] text-zinc-500">{a.leaseCount} leases</div>}
         </Td>
         <Td className="text-right text-zinc-700 tabular-nums">{duration(a.latencyMs)}</Td>

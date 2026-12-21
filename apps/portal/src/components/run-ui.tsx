@@ -1,6 +1,6 @@
 "use client";
 
-import type { AttemptStatus, Progress, Run, RunStatus } from "@/lib/types";
+import type { AttemptStatus, Progress, Run, RunStatus, Score, Scoring, VariantScore } from "@/lib/types";
 import { num, pct, scalar } from "@/lib/format";
 import { Badge, cx } from "./ui";
 
@@ -76,6 +76,45 @@ export const ATTEMPT_ORDER: AttemptStatus[] = ["succeeded", "errored", "abandone
 export function AttemptStatusBadge({ status }: { status: AttemptStatus }) {
   const s = ATTEMPT_STYLE[status];
   return <Badge tone={s.tone}>{s.label}</Badge>;
+}
+
+const SCORE_REASONS: Record<string, string> = {
+  errored: "The attempt errored",
+  abandoned: "No result was received",
+  no_expected_value: "The item has no expected value",
+  output_field_missing: "The output has no value at the scored field",
+};
+
+/** Exact-match result of an attempt: Correct or Wrong, with what was compared on hover. */
+export function ScoreBadge({ score }: { score: Score | null | undefined }) {
+  if (!score) return null;
+  const title = score.reason ? SCORE_REASONS[score.reason] ?? score.reason
+    : `Output ${JSON.stringify(score.actual)} vs expected ${JSON.stringify(score.expected)}`;
+  return <Badge tone={score.pass ? "green" : "red"} className="whitespace-nowrap"><span title={title}>{score.pass ? "✓ Correct" : "✗ Wrong"}</span></Badge>;
+}
+
+/** "84% (73–91%)" for an accuracy and its 95% interval. */
+export function accuracyLabel(score: VariantScore | null | undefined, withInterval = false): string {
+  if (!score || score.accuracy === null) return "—";
+  const percent = (x: number) => `${Math.round(x * 100)}%`;
+  return withInterval && score.ci95
+    ? `${percent(score.accuracy)} (${percent(score.ci95[0])}–${percent(score.ci95[1])})` : percent(score.accuracy);
+}
+
+/** Adds up variant scores, e.g. for a run-level accuracy. */
+export function combineScores(scores: (VariantScore | null)[]): VariantScore | null {
+  const xs = scores.filter((s): s is VariantScore => s !== null);
+  if (xs.length === 0) return null;
+  const scored = xs.reduce((n, s) => n + s.scored, 0);
+  const passed = xs.reduce((n, s) => n + s.passed, 0);
+  return { scored, passed, accuracy: scored ? passed / scored : null, ci95: null };
+}
+
+/** "Exact match of output.course with expected.course" */
+export function scoringLabel(scoring: Scoring): string {
+  const field = (root: string, path?: string) => (path ? `${root}.${path}` : root);
+  return `Exact match of ${field("output", scoring.outputPath)} with ${field("expected", scoring.expectedPath)}`
+    + (scoring.caseSensitive ? " (case-sensitive)" : "");
 }
 
 // ------------------------------------------------------------------ progress
