@@ -95,7 +95,16 @@ export interface Run {
   dataset: { id: string; name: string; slug: string; version: number };
   progress: Progress;
   variants: RunVariant[];
+  /** How outputs are compared with expected values; null when the run isn't scored. */
+  scoring: Scoring | null;
 }
+
+export interface Scoring { method: "exact_match"; outputPath?: string; expectedPath?: string; caseSensitive: boolean }
+
+/** Exact-match result for one attempt. */
+export interface Score { pass: boolean; actual: unknown; expected: unknown; reason?: string }
+
+export interface VariantScore { scored: number; passed: number; accuracy: number | null; ci95: [number, number] | null }
 
 export interface VariantStats {
   variantId: string;
@@ -103,6 +112,7 @@ export interface VariantStats {
   latencyP50: number | null;
   latencyP95: number | null;
   metadataTotals: Record<string, { sum: number; count: number }>;
+  score: VariantScore | null;
 }
 
 export interface RunDetail {
@@ -122,6 +132,7 @@ export interface Attempt {
   leasedAt: string | null;
   completedAt: string | null;
   variant: { id: string; name: string };
+  score: Score | null;
   item: { id: string; externalId: string | null; position: number; input: unknown; expected: unknown };
 }
 

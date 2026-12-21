@@ -398,6 +398,75 @@ describe("user journey", () => {
     expect((await call("GET", `${base}/versions/2/items`)).body.items).toEqual(v2);
   });
 
+  it("scores outputs against expected values with exact match, and re-scores from the portal", async () => {
+    const api = sdk(app, apiKey);
+    const bad = await api("POST", "/v1/runs", {
+      project: "zebra-solver", dataset: "zebra-puzzles", scoring: { method: "fuzzy" },
+    });
+    expect(bad.status).toBe(400);
+
+    const created = await api("POST", "/v1/runs", {
+      project: "zebra-solver", dataset: "zebra-puzzles", datasetVersion: 2, timeoutMs: 5_000,
+      variants: [{ name: "good", config: {} }, { name: "bad", config: {} }],
+      scoring: { method: "exact_match", outputPath: "answer" },
+    });
+    expect(created.status).toBe(201);
+    const runId = created.body.id;
+    const runNumber = created.body.number;
+
+    // p001 → Ben, p002 → Fay, p003 → Cy. "good" answers right (with different case/spacing on one),
+    // "bad" answers p001 right, gets p002 wrong, and errors on p003.
+    const answers: Record<string, Record<string, string | null>> = {
+      good: { p001: "Ben", p002: "  fay ", p003: "Cy" },
+      bad: { p001: "Ben", p002: "Zed", p003: null },
+    };
+    for (;;) {
+      const lease = await api("POST", `/v1/runs/${runId}/lease`, { max: 10 });
+      if (lease.body.tasks.length === 0) break;
+      expect(JSON.stringify(lease.body)).not.toContain("Fay");
+      await api("POST", `/v1/runs/${runId}/results`, {
+        results: lease.body.tasks.map((t: { attemptId: string; leaseId: string; itemId: string; variant: string }) => {
+          const answer = answers[t.variant]![t.itemId];
+          return answer === null
+            ? { attemptId: t.attemptId, leaseId: t.leaseId, error: "boom" }
+            : { attemptId: t.attemptId, leaseId: t.leaseId, output: { answer, transcript: ["..."] } };
+        }),
+      });
+    }
+
+    const detail = await call("GET", `/portal/orgs/${orgId}/runs/${runNumber}`);
+    expect(detail.body.run.scoring).toEqual({ method: "exact_match", outputPath: "answer", caseSensitive: false });
+    const [good, badStats] = detail.body.stats.variants;
+    expect(good.score).toMatchObject({ scored: 3, passed: 3, accuracy: 1 });
+    expect(badStats.score).toMatchObject({ scored: 3, passed: 1 });
+    expect(badStats.score.accuracy).toBeCloseTo(1 / 3);
+    expect(badStats.score.ci95[0]).toBeGreaterThan(0);
+    expect(badStats.score.ci95[1]).toBeLessThan(1);
+
+    const attemptsRes = await call("GET", `/portal/orgs/${orgId}/runs/${runNumber}/attempts?variantId=${badStats.variantId}`);
+    const byItem = Object.fromEntries(attemptsRes.body.attempts.map((a: { item: { externalId: string }; score: unknown }) =>
+      [a.item.externalId, a.score]));
+    expect(byItem.p001).toEqual({ pass: true, actual: "Ben", expected: "Ben" });
+    expect(byItem.p002).toEqual({ pass: false, actual: "Zed", expected: "Fay" });
+    expect(byItem.p003).toMatchObject({ pass: false, reason: "errored" });
+
+    // Case-sensitive re-score of the stored outputs: "  fay " no longer matches "Fay". Nothing re-runs.
+    const rescored = await call("POST", `/portal/orgs/${orgId}/runs/${runNumber}/score`, {
+      method: "exact_match", outputPath: "answer", caseSensitive: true,
+    });
+    expect(rescored.status).toBe(200);
+    expect(rescored.body.scored).toBe(6);
+    expect(rescored.body.variants[0].score).toMatchObject({ scored: 3, passed: 2 });
+    const [{ n }] = (await db.execute(sql`SELECT count(*)::int AS n FROM evaluations e
+      JOIN attempts a ON a.id = e.attempt_id WHERE a.run_id = ${runId}`) as unknown as { rows: { n: number }[] }).rows;
+    expect(n).toBe(6); // replaced, not duplicated
+
+    // A run without scoring has no scores.
+    const plain = await call("GET", `/portal/orgs/${orgId}/runs/1`);
+    expect(plain.body.run.scoring).toBeNull();
+    expect(plain.body.stats.variants[0].score).toBeNull();
+  });
+
   it("keeps organizations isolated and enforces key revocation", async () => {
     const other = portal(app);
     const reg = await other("POST", "/portal/auth/register", { email: "eve@example.com", password: "eve-password-123", name: "Eve" });

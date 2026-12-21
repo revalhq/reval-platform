@@ -11,6 +11,7 @@ import type { Db } from "../../db/client.js";
 import {
   cancelRun, getOrgRun, MAX_VARIANTS, progressFor, variantsFor, variantStats,
 } from "../../services/runs.js";
+import { EXACT_MATCH, rescoreRun, ScoringSchema } from "../../services/scoring.js";
 
 const OrgParams = z.object({ orgId: z.uuid() });
 const ProjectParams = OrgParams.extend({ projectId: z.uuid() });
@@ -399,6 +400,7 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
   const runColumns = {
     id: runs.id, number: runs.number, name: runs.name, status: runs.status, config: runs.config, tags: runs.tags,
     repeats: runs.repeats, timeoutMs: runs.timeoutMs, totalAttempts: runs.totalAttempts, trigger: runs.trigger,
+    scoring: runs.scoring,
     createdAt: runs.createdAt, startedAt: runs.startedAt, finishedAt: runs.finishedAt, lastActivityAt: runs.lastActivityAt,
     project: { id: projects.id, name: projects.name, slug: projects.slug },
     dataset: { id: datasets.id, name: datasets.name, slug: datasets.slug, version: datasetVersions.version },
@@ -410,6 +412,9 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
     output: attempts.output, error: attempts.error, latencyMs: attempts.latencyMs, metadata: attempts.metadata,
     leasedAt: attempts.leasedAt, completedAt: attempts.completedAt,
     variant: { id: runVariants.id, name: runVariants.name },
+    // Exact-match score ({ pass, actual, expected, reason? }), or null when the run isn't scored.
+    score: sql<Record<string, unknown> | null>`(SELECT e.result FROM evaluations e
+      WHERE e.attempt_id = ${attempts.id} AND e.evaluator = ${EXACT_MATCH})`,
   };
   const runBase = () => app.db.select(runColumns).from(runs)
     .innerJoin(projects, eq(projects.id, runs.projectId))
@@ -533,6 +538,23 @@ export const projectRoutes: FastifyPluginAsyncZod = async (app) => {
       else matrix.push({ item, repeatIndex: a.repeatIndex, attempts: [a] });
     }
     return { variants: variants.map(publicVariant), rows: matrix, total };
+  });
+
+  app.post("/:orgId/runs/:runNumber/score", {
+    schema: {
+      tags: rTags, summary: "Score (or re-score) a run's stored outputs",
+      description: "Sets the run's scoring config and compares every finished attempt with its expected value. Nothing is re-run.",
+      params: RunParams,
+      body: ScoringSchema,
+    },
+    preHandler: requireOrgRole(),
+  }, async (req) => {
+    const [row] = await app.db.select({ id: runs.id, number: runs.number }).from(runs)
+      .where(and(eq(runs.orgId, req.params.orgId), eq(runs.number, req.params.runNumber)));
+    if (!row) throw notFound("Run");
+    const scored = await rescoreRun(app.db, row.id, req.body);
+    await audit(req, req.params.orgId, "run.scored", row.id, { number: row.number, scoring: req.body });
+    return { scoring: req.body, scored, variants: await variantStats(app.db, row.id) };
   });
 
   app.post("/:orgId/runs/:runNumber/cancel", {

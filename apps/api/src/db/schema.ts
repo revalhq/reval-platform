@@ -153,6 +153,9 @@ export const runs = pgTable("runs", {
   totalAttempts: integer("total_attempts").notNull(),
   // Where the run came from (sdk name/version, cli, ci) for display in the portal
   trigger: jsonb("trigger").notNull().default({}),
+  // How outputs are compared with expected values, e.g. { method: "exact_match", outputPath: "course" }.
+  // Null: the run isn't scored. See services/scoring.ts.
+  scoring: jsonb("scoring"),
   apiKeyId: uuid("api_key_id").references(() => apiKeys.id, { onDelete: "set null" }),
   createdAt: createdAt(),
   startedAt: timestamp("started_at", { withTimezone: true }),
@@ -206,7 +209,10 @@ export const attempts = pgTable("attempts", {
   uniqueIndex("attempts_run_item_repeat_variant_uq").on(t.runId, t.itemId, t.repeatIndex, t.variantId),
 ]);
 
-/** Placeholder for the evaluation stage, which is out of scope for now. */
+/**
+ * One score of one attempt by one evaluator. Only `exact_match` exists so far (services/scoring.ts);
+ * result is { pass, actual, expected, reason? }. Re-scoring a run replaces its rows.
+ */
 export const evaluations = pgTable("evaluations", {
   id: id(),
   attemptId: uuid("attempt_id").notNull().references(() => attempts.id, { onDelete: "cascade" }),
@@ -214,7 +220,7 @@ export const evaluations = pgTable("evaluations", {
   evaluatorVersion: text("evaluator_version").notNull(),
   result: jsonb("result").notNull(),
   createdAt: createdAt(),
-});
+}, (t) => [uniqueIndex("evaluations_attempt_evaluator_uq").on(t.attemptId, t.evaluator)]);
 
 export const auditLog = pgTable("audit_log", {
   id: bigserial("id", { mode: "number" }).primaryKey(),
